@@ -3,7 +3,8 @@
   "version": "0.2.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently -k -n next,chat -c cyan,magenta \"npm run dev:next\" \"npm run dev:chat\"",
+    "dev": "npm run dev:next",
+    "dev:with-chat": "concurrently -k -n next -c cyan \"npm run dev:next\" ",
     "dev:next": "next dev -p 3000 2>&1 | tee dev.log",
     "dev:chat": "tsx mini-services/chat-service/server.ts",
     "build": "next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/",

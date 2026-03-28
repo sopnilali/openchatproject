@@ -13,47 +13,31 @@ function isVercelHost(hostname: string): boolean {
 }
 
 /**
- * Socket.IO cannot run on Vercel serverless. URL must be another host (Railway, Render, Fly, VPS).
+ * Socket.IO URL is only read from NEXT_PUBLIC_SOCKET_URL.
+ * Leave it empty for HTTP polling + REST (no WebSocket server).
  */
 function getSocketBaseUrl(): string | null {
   const raw = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
-  if (raw) {
-    const cleaned = raw.replace(/\/$/, '');
-    try {
-      const u = new URL(cleaned);
-      if (isVercelHost(u.hostname)) {
-        if (typeof console !== 'undefined') {
-          console.warn(
-            '[openchat] NEXT_PUBLIC_SOCKET_URL must not be your *.vercel.app site — that host only serves the Next.js app, not Socket.IO. ' +
-              'On Vercel: leave this env unset (HTTP polling + REST). For sockets: deploy mini-services/chat-service (e.g. Railway/Render/Fly) and set this to the HTTPS URL of that host (port 443 / wss, not :3003).'
-          );
-        }
-        return null;
+  if (!raw) {
+    return null;
+  }
+
+  const cleaned = raw.replace(/\/$/, '');
+  try {
+    const u = new URL(cleaned);
+    if (isVercelHost(u.hostname)) {
+      if (typeof console !== 'undefined') {
+        console.warn(
+          '[openchat] NEXT_PUBLIC_SOCKET_URL must not be your *.vercel.app site — that host only serves the Next.js app, not Socket.IO. ' +
+            'Leave it empty for HTTP-only mode or set your Socket.IO server URL.'
+        );
       }
-    } catch {
-      /* non-URL string; pass through */
+      return null;
     }
-    return cleaned;
+  } catch {
+    /* non-URL string; pass through */
   }
-
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  const host = window.location.hostname;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
-    return 'http://localhost:3003';
-  }
-
-  if (isVercelHost(host)) {
-    return null;
-  }
-
-  if (process.env.NODE_ENV === 'development') {
-    return `http://${host}:3003`;
-  }
-
-  return null;
+  return cleaned;
 }
 
 function ensureConnected(socket: Socket, ms: number): Promise<boolean> {
@@ -134,11 +118,6 @@ export function useSocket() {
 
     const socketUrl = getSocketBaseUrl();
     if (!socketUrl) {
-      if (typeof console !== 'undefined' && process.env.NODE_ENV === 'production') {
-        console.warn(
-          '[openchat] Set NEXT_PUBLIC_SOCKET_URL to your Socket.IO host (e.g. Railway HTTPS URL). Do not use your *.vercel.app site or :3003 on Vercel — there is no socket server there.'
-        );
-      }
       handlersRef.current.setConnected(false);
       return;
     }
