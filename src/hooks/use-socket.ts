@@ -8,6 +8,18 @@ import { useChatStore, Message } from '@/stores/chat-store';
 const CONNECT_WAIT_MS = 12_000;
 const MESSAGE_ACK_MS = 35_000;
 
+/** Socket.IO must hit a long-lived server (e.g. Railway), not Vercel. */
+function getSocketBaseUrl(): string | null {
+  const raw = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
+  if (raw) {
+    return raw.replace(/\/$/, '');
+  }
+  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    return 'http://localhost:3003';
+  }
+  return null;
+}
+
 function ensureConnected(socket: Socket, ms: number): Promise<boolean> {
   if (socket.connected) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -82,11 +94,16 @@ export function useSocket() {
       return;
     }
 
-    const socketUrl =
-      process.env.NEXT_PUBLIC_SOCKET_URL ||
-      (typeof window !== 'undefined' && window.location.hostname === 'localhost'
-        ? 'http://localhost:3003'
-        : '/?XTransformPort=3003');
+    const socketUrl = getSocketBaseUrl();
+    if (!socketUrl) {
+      if (typeof console !== 'undefined') {
+        console.warn(
+          '[openchat] NEXT_PUBLIC_SOCKET_URL is not set. Deploy the chat service (port 3003) and set this env to its public https URL (e.g. on Vercel → Project Settings → Environment Variables).'
+        );
+      }
+      handlersRef.current.setConnected(false);
+      return;
+    }
 
     const socket = io(socketUrl, {
       transports: ['websocket', 'polling'],
