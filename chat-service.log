@@ -1,0 +1,2 @@
+$ bun server.ts
+Chat WebSocket server running on port 3003
