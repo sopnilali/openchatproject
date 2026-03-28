@@ -28,14 +28,13 @@ export function ChatLayout({ onLogout }: ChatLayoutProps) {
   const {
     users,
     conversations,
-    messages,
     setUsers,
     setConversations,
-    setMessages,
     selectedUser,
     setSelectedUser,
     setSelectedConversation,
     isConnected,
+    applyPolledMessagesForPair,
   } = useChatStore();
   useSocket();
   const { theme, setTheme } = useTheme();
@@ -92,22 +91,21 @@ export function ChatLayout({ onLogout }: ChatLayoutProps) {
     fetchData();
   }, [token, setUsers, setConversations]);
 
-  // Fetch messages when user is selected
+  // Fetch messages when user is selected (merge so other chats stay in memory)
   useEffect(() => {
     const fetchMessages = async () => {
-      if (!token || !selectedUser) return;
+      if (!token || !selectedUser || !user) return;
 
       try {
         const res = await fetch(`/api/messages?userId=${selectedUser.id}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (res.status === 403) {
-          setMessages([]);
           return;
         }
         const data = await res.json();
         if (data.messages) {
-          setMessages(data.messages);
+          applyPolledMessagesForPair(user.id, selectedUser.id, data.messages);
         }
       } catch (error) {
         console.error('Error fetching messages:', error);
@@ -115,7 +113,52 @@ export function ChatLayout({ onLogout }: ChatLayoutProps) {
     };
 
     fetchMessages();
-  }, [token, selectedUser, setMessages]);
+  }, [token, selectedUser, user, applyPolledMessagesForPair]);
+
+  // Vercel / no Socket.IO: poll open chat + sidebar so messages feel real-time
+  useEffect(() => {
+    if (isConnected || !token || !user || !selectedUser) return;
+
+    const pollMessages = async () => {
+      try {
+        const res = await fetch(`/api/messages?userId=${selectedUser.id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.messages) {
+          applyPolledMessagesForPair(user.id, selectedUser.id, data.messages);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const t = setInterval(pollMessages, 3500);
+    void pollMessages();
+    return () => clearInterval(t);
+  }, [isConnected, token, user, selectedUser, applyPolledMessagesForPair]);
+
+  useEffect(() => {
+    if (isConnected || !token) return;
+
+    const pollConversations = async () => {
+      try {
+        const convRes = await fetch('/api/conversations', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const convData = await convRes.json();
+        if (convData.conversations) {
+          setConversations(convData.conversations);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const t = setInterval(pollConversations, 8000);
+    return () => clearInterval(t);
+  }, [isConnected, token, setConversations]);
 
   const handleSelectUser = useCallback((user: User) => {
     setSelectedUser(user);
@@ -170,7 +213,7 @@ export function ChatLayout({ onLogout }: ChatLayoutProps) {
                     }`}
                   />
                   <span className="text-xs text-muted-foreground">
-                    {isConnected ? 'Connected' : 'Disconnected'}
+                    {isConnected ? 'Live (socket)' : 'Syncing (HTTP)'}
                   </span>
                 </div>
               </div>

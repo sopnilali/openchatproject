@@ -66,6 +66,12 @@ interface ChatState {
   setConnected: (isConnected: boolean) => void;
   updateUserStatus: (userId: string, status: string) => void;
   markMessagesAsSeen: (messageIds: string[]) => void;
+  /** Merge polled messages for one pair; keeps other chats in memory; updates sidebar for new server rows. */
+  applyPolledMessagesForPair: (
+    meId: string,
+    otherUserId: string,
+    serverList: Message[]
+  ) => void;
 }
 
 export const useChatStore = create<ChatState>((set) => ({
@@ -306,4 +312,103 @@ export const useChatStore = create<ChatState>((set) => ({
       messageIds.includes(m.id) ? { ...m, status: 'seen' } : m
     ),
   })),
+
+  applyPolledMessagesForPair: (meId, otherUserId, serverList) =>
+    set((state) => {
+      const inPair = (m: Message) =>
+        (m.senderId === meId && m.receiverId === otherUserId) ||
+        (m.senderId === otherUserId && m.receiverId === meId);
+
+      const outside = state.messages.filter((m) => !inPair(m));
+      const prevPair = state.messages.filter(inPair);
+
+      const keepTemps = prevPair.filter((m) => {
+        if (!m.id.startsWith('temp-')) return false;
+        return !serverList.some(
+          (s) =>
+            s.senderId === m.senderId &&
+            s.receiverId === m.receiverId &&
+            s.content === m.content
+        );
+      });
+
+      const mergedPair = [...serverList, ...keepTemps].sort(
+        (a, b) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+      );
+
+      const prevIds = new Set(prevPair.map((m) => m.id));
+      const newServerMsgs = serverList.filter((m) => !prevIds.has(m.id));
+
+      let conversations = state.conversations;
+      let selectedConversation = state.selectedConversation;
+
+      const orderedNews = [...newServerMsgs].sort(
+        (a, b) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+      );
+
+      for (const msg of orderedNews) {
+        const oid = msg.senderId === meId ? msg.receiverId : msg.senderId;
+        const otherUserFromUsers = state.users.find((u) => u.id === oid) ?? null;
+        const otherUserFromMessage =
+          msg.senderId === meId ? msg.receiver : msg.sender;
+        const otherUser =
+          otherUserFromUsers ??
+          (otherUserFromMessage
+            ? {
+                id: otherUserFromMessage.id,
+                username: otherUserFromMessage.username,
+                email: '',
+                avatarUrl: otherUserFromMessage.avatarUrl,
+                status: 'offline',
+              }
+            : null);
+
+        const conversationIndex = conversations.findIndex(
+          (c) => c.otherUser?.id === oid || c.id === msg.conversationId
+        );
+
+        if (conversationIndex === -1) {
+          const createdConversation = {
+            id: msg.conversationId,
+            otherUser,
+            lastMessage: msg,
+            updatedAt: msg.timestamp,
+          };
+          conversations = [createdConversation, ...conversations];
+          if (
+            !selectedConversation &&
+            state.selectedUser?.id === oid
+          ) {
+            selectedConversation = createdConversation;
+          }
+        } else {
+          const updatedConversation = {
+            ...conversations[conversationIndex],
+            id: msg.conversationId,
+            otherUser: conversations[conversationIndex].otherUser ?? otherUser,
+            lastMessage: msg,
+            updatedAt: msg.timestamp,
+          };
+          const nextConversations = [...conversations];
+          nextConversations.splice(conversationIndex, 1);
+          conversations = [updatedConversation, ...nextConversations];
+          if (
+            selectedConversation &&
+            (selectedConversation.id === updatedConversation.id ||
+              selectedConversation.otherUser?.id ===
+                updatedConversation.otherUser?.id)
+          ) {
+            selectedConversation = updatedConversation;
+          }
+        }
+      }
+
+      return {
+        messages: [...outside, ...mergedPair],
+        conversations,
+        selectedConversation,
+      };
+    }),
 }));

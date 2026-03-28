@@ -8,15 +8,50 @@ import { useChatStore, Message } from '@/stores/chat-store';
 const CONNECT_WAIT_MS = 12_000;
 const MESSAGE_ACK_MS = 35_000;
 
-/** Socket.IO must hit a long-lived server (e.g. Railway), not Vercel. */
+function isVercelHost(hostname: string): boolean {
+  return hostname === 'vercel.app' || hostname.endsWith('.vercel.app');
+}
+
+/**
+ * Socket.IO cannot run on Vercel serverless. URL must be another host (Railway, Render, Fly, VPS).
+ */
 function getSocketBaseUrl(): string | null {
   const raw = process.env.NEXT_PUBLIC_SOCKET_URL?.trim();
   if (raw) {
-    return raw.replace(/\/$/, '');
+    const cleaned = raw.replace(/\/$/, '');
+    try {
+      const u = new URL(cleaned);
+      if (isVercelHost(u.hostname)) {
+        if (typeof console !== 'undefined') {
+          console.error(
+            '[openchat] NEXT_PUBLIC_SOCKET_URL must NOT be a *.vercel.app address. Vercel does not expose your chat server on :3003. Deploy mini-services/chat-service elsewhere and set this env to that HTTPS URL (no :3003 on the public URL).'
+          );
+        }
+        return null;
+      }
+    } catch {
+      /* non-URL string; pass through */
+    }
+    return cleaned;
   }
-  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const host = window.location.hostname;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') {
     return 'http://localhost:3003';
   }
+
+  if (isVercelHost(host)) {
+    return null;
+  }
+
+  if (process.env.NODE_ENV === 'development') {
+    return `http://${host}:3003`;
+  }
+
   return null;
 }
 
@@ -42,7 +77,7 @@ export type SendMessageResult = { ok: true } | { ok: false; error: string };
 
 export function useSocket() {
   const socketRef = useRef<Socket | null>(null);
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated, token } = useAuthStore();
   const {
     addMessage,
     markMessageUnsent,
@@ -69,6 +104,7 @@ export function useSocket() {
     markMessagesAsSeen,
     updateSelectedConversationId,
     user,
+    token,
   });
   handlersRef.current = {
     addMessage,
@@ -82,6 +118,7 @@ export function useSocket() {
     markMessagesAsSeen,
     updateSelectedConversationId,
     user,
+    token,
   };
 
   const connect = useCallback(() => {
@@ -96,9 +133,9 @@ export function useSocket() {
 
     const socketUrl = getSocketBaseUrl();
     if (!socketUrl) {
-      if (typeof console !== 'undefined') {
+      if (typeof console !== 'undefined' && process.env.NODE_ENV === 'production') {
         console.warn(
-          '[openchat] NEXT_PUBLIC_SOCKET_URL is not set. Deploy the chat service (port 3003) and set this env to its public https URL (e.g. on Vercel → Project Settings → Environment Variables).'
+          '[openchat] Set NEXT_PUBLIC_SOCKET_URL to your Socket.IO host (e.g. Railway HTTPS URL). Do not use your *.vercel.app site or :3003 on Vercel — there is no socket server there.'
         );
       }
       handlersRef.current.setConnected(false);
@@ -250,12 +287,34 @@ export function useSocket() {
   }, []);
 
   const markAsSeen = useCallback((messageIds: string[], senderId: string) => {
-    if (socketRef.current?.connected) {
-      socketRef.current.emit('seen', {
-        messageIds,
-        senderId,
-      });
+    if (!messageIds.length) return;
+    const socket = socketRef.current;
+    if (socket?.connected) {
+      socket.emit('seen', { messageIds, senderId });
+      return;
     }
+    const { token, markMessagesAsSeen } = handlersRef.current;
+    void (async () => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetch('/api/messages/seen', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ messageIds, senderId }),
+        });
+        if (res.ok) {
+          markMessagesAsSeen(messageIds);
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
   }, []);
 
   const deleteMessageForEveryone = useCallback(async (messageId: string): Promise<boolean> => {
