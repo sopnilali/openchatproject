@@ -23,8 +23,9 @@ function getSocketBaseUrl(): string | null {
       const u = new URL(cleaned);
       if (isVercelHost(u.hostname)) {
         if (typeof console !== 'undefined') {
-          console.error(
-            '[openchat] NEXT_PUBLIC_SOCKET_URL must NOT be a *.vercel.app address. Vercel does not expose your chat server on :3003. Deploy mini-services/chat-service elsewhere and set this env to that HTTPS URL (no :3003 on the public URL).'
+          console.warn(
+            '[openchat] NEXT_PUBLIC_SOCKET_URL must not be your *.vercel.app site — that host only serves the Next.js app, not Socket.IO. ' +
+              'On Vercel: leave this env unset (HTTP polling + REST). For sockets: deploy mini-services/chat-service (e.g. Railway/Render/Fly) and set this to the HTTPS URL of that host (port 443 / wss, not :3003).'
           );
         }
         return null;
